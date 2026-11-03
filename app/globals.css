@@ -19,6 +19,15 @@
 @import "../styles/black-market.css";
 @import "../styles/game.css";
 @import "../styles/app-market.css";
+
+/* hide Netlify badge */
+#nl-badge-frame,
+iframe[title*="Netlify"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
 @import "../styles/reality-bridge.css";
 @import "../styles/xiaohongshu.css";
 @import "../styles/world-builder.css";
