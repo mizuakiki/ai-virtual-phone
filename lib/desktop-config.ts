@@ -55,7 +55,14 @@ export type IconMeta = {
   path?: string;
 };
 
-export const PAGE_1_DEFAULT: IconId[] = ["chat", "diary", "music", "calendar", "checkphone", "shopping", "reading", "interview_magazine"];
+// KIL：这几个模块是空的（音乐 / 地图 / 阅读 / 世界构建器），桌面不再显示
+export const HIDDEN_ICON_IDS: IconId[] = ["music", "reading", "mapmode", "worldbuilder"];
+
+function isHiddenIcon(id: string): boolean {
+  return (HIDDEN_ICON_IDS as string[]).includes(id);
+}
+
+export const PAGE_1_DEFAULT: IconId[] = ["chat", "diary", "calendar", "checkphone", "shopping", "interview_magazine"];
 
 export const PAGE_2_DEFAULT: IconId[] = [
   "cocreate",
@@ -64,16 +71,18 @@ export const PAGE_2_DEFAULT: IconId[] = [
   "xiaohongshu",
   "dwelling",
   "story",
-  "vnmode",
-  "mapmode"
+  "vnmode"
 ];
 
 // 第三页默认图标：右半边 2×2 排布（左半边留给日历组件），位置见 createDefaultDesktopIconLayout
-export const PAGE_3_DEFAULT: IconId[] = ["worldbuilder", "qa", "resource_hub", "realitybridge", "mixology"];
+export const PAGE_3_DEFAULT: IconId[] = ["qa", "resource_hub", "realitybridge", "mixology"];
 
 export const DOCK_DEFAULT: IconId[] = ["settings", "theme", "resources", "characters"];
 
-export const ICONS: Record<IconId, IconMeta> = {
+// 全部内置图标元数据（含隐藏模块），对外只暴露过滤后的 ICONS：
+// 各处都是拿「id in ICONS / Object.keys(ICONS)」来校验图标是否合法，
+// 从 ICONS 里剔除后，旧存档布局、文件夹、dock 里的这几个图标会在规范化时自动被丢弃。
+const ALL_ICONS: Record<IconId, IconMeta> = {
   chat: { id: "chat", label: "\u804a\u5929", tone: "var(--c-icon-green)", placeholder: false },
   diary: { id: "diary", label: "手记", tone: "var(--c-icon-violet)", placeholder: false },
   music: { id: "music", label: "\u97F3\u4E50", tone: "var(--c-icon-coral)", placeholder: false },
@@ -126,3 +135,7 @@ export const ICONS: Record<IconId, IconMeta> = {
   qa: { id: "qa", label: "工坊", tone: "var(--c-icon-qa, #4a505c99)", placeholder: false },
   mixology: { id: "mixology", label: "独家特调", tone: "var(--c-icon-violet)", placeholder: false },
 };
+
+export const ICONS: Record<IconId, IconMeta> = Object.fromEntries(
+  Object.entries(ALL_ICONS).filter(([id]) => !isHiddenIcon(id))
+) as Record<IconId, IconMeta>;
