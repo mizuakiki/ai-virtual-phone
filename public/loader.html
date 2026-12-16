@@ -21,7 +21,7 @@
 </head>
 <body>
 <h1>小手机预载</h1>
-<p class="sub">这条线路下大文件会中途断掉，所以先把网页程序一小段一小段搬进本地缓存。搬完就能正常打开，只需搬一次。</p>
+<p class="sub">这条线路下大文件会中途断掉，所以先把网页程序一小段一小段搬进本地缓存。搬完就能正常打开，只需搬一次。打开后会自动开始，期间别锁屏、别切走。</p>
 
 <div class="bar"><div class="fill" id="fill"></div></div>
 <div class="stat"><span id="pct">0%</span><span id="vol">0 MB / 0 MB</span></div>
@@ -38,6 +38,7 @@
   const go = document.getElementById('go');
   const CHUNK = 512 * 1024;
   const RETRY = 8;
+  const BOOT_COOKIE = 'kil_boot_ready=1; path=/; max-age=31536000; SameSite=Lax';
 
   function log(m) { logEl.textContent += m + '\n'; logEl.scrollTop = 1e6; }
   function mb(n) { return (n / 1048576).toFixed(1); }
@@ -77,6 +78,12 @@
     }
   }
 
+  // 拿应用真正的 HTML 资源清单（?app=1 绕过预载重定向）
+  async function appAssetUrls() {
+    const html = await (await fetch('/?app=1', { cache: 'no-store' })).text();
+    return Array.from(new Set(Array.from(html.matchAll(/(?:src|href)="(\/_next\/[^"]+)"/g)).map((m) => m[1])));
+  }
+
   const totals = { done: 0, all: 0 };
   function render() {
     const p = totals.all ? Math.min(100, totals.done / totals.all * 100) : 0;
@@ -105,7 +112,20 @@
     log('✔ ' + url.split('/').pop() + '  ' + mb(total) + ' MB');
   }
 
-  go.addEventListener('click', async () => {
+  async function enterApp() {
+    try { document.cookie = BOOT_COOKIE; } catch (e) {}
+    if ('serviceWorker' in navigator) {
+      try { await navigator.serviceWorker.ready; } catch (e) {}
+    }
+    log('全部完成，正在进入小手机…');
+    go.textContent = '完成';
+    setTimeout(() => location.replace('/'), 600);
+  }
+
+  let running = false;
+  async function run() {
+    if (running) return;
+    running = true;
     go.disabled = true;
     go.textContent = '正在预载…';
     totals.done = 0; totals.all = 0;
@@ -118,8 +138,7 @@
       }
       const cachesList = await targetCaches();
 
-      const html = await (await fetch('/', { cache: 'no-store' })).text();
-      const urls = Array.from(new Set(Array.from(html.matchAll(/(?:src|href)="(\/_next\/[^"]+)"/g)).map((m) => m[1])));
+      const urls = await appAssetUrls();
       log('需要搬运 ' + urls.length + ' 个文件');
 
       const plan = [];
@@ -143,33 +162,37 @@
         await download(p.u, cachesList);
       }
 
-      log('全部完成，正在进入小手机…');
-      go.textContent = '完成';
-      setTimeout(() => location.replace('/'), 900);
+      await enterApp();
     } catch (e) {
+      running = false;
       log('中断: ' + e.message + '（再点一次会从已下载的部分继续）');
       go.disabled = false;
       go.textContent = '继续预载';
     }
-  });
+  }
 
-  // 缓存已齐的话，直接进应用
+  go.addEventListener('click', run);
+
+  // 打开就先看缓存：齐了直接进应用，没齐自动开始预载
   (async () => {
     try {
       const names = (await caches.keys()).filter((n) => /ai-phone-pwa.*-runtime$/.test(n));
-      if (!names.length) return;
-      const c = await caches.open(names[0]);
-      const html = await (await fetch('/', { cache: 'no-store' })).text();
-      const urls = Array.from(new Set(Array.from(html.matchAll(/(?:src|href)="(\/_next\/[^"]+)"/g)).map((m) => m[1])));
-      let ok = 0;
-      for (const u of urls) if (await c.match(new Request(u))) ok += 1;
-      if (ok === urls.length && urls.length > 0) {
-        go.textContent = '缓存已就绪，正在进入…';
-        location.replace('/');
-      } else if (ok) {
-        log('已缓存 ' + ok + ' / ' + urls.length + ' 个文件，点按钮继续补齐');
+      const urls = await appAssetUrls();
+      if (urls.length) {
+        if (names.length) {
+          const c = await caches.open(names[0]);
+          let ok = 0;
+          for (const u of urls) if (await c.match(new Request(u))) ok += 1;
+          if (ok === urls.length && urls.length > 0) {
+            go.textContent = '缓存已就绪，正在进入…';
+            await enterApp();
+            return;
+          }
+          if (ok) log('已缓存 ' + ok + ' / ' + urls.length + ' 个文件，自动补齐剩下的');
+        }
       }
     } catch (e) {}
+    run();
   })();
 })();
 </script>
