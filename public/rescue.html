@@ -44,6 +44,9 @@
       var req;
       try { req = indexedDB.open(name); } catch (e) { return rej(e); }
       req.onsuccess = function () { res(req.result); };
+      req.onupgradeneeded = function () {
+        try { req.transaction.abort(); } catch (e) {}
+      };
       req.onerror = function () { rej(req.error || new Error('open failed')); };
       req.onblocked = function () { setTimeout(function () { rej(new Error('blocked')); }, 2500); };
     });
