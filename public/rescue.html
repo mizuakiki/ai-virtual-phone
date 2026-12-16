@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>数据急救包</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin:0; padding:20px 18px 40px; font:16px/1.6 -apple-system,"PingFang SC",sans-serif; background:#fff; color:#111; }
+  @media (prefers-color-scheme: dark) { body { background:#111; color:#eee; } .card{background:#1c1c1e;} button{background:#2c2c2e;color:#fff;} }
+  h1 { font-size:20px; margin:0 0 8px; }
+  p.sub { font-size:14px; opacity:.7; margin:0 0 16px; }
+  .card { background:#f5f5f7; border-radius:14px; padding:14px; font-size:13px; line-height:1.55; white-space:pre-wrap; word-break:break-all; margin-bottom:16px; max-height:45vh; overflow:auto; }
+  button { width:100%; padding:15px; font-size:16px; font-weight:600; border:0; border-radius:14px; background:#007aff; color:#fff; margin-bottom:12px; }
+  button:disabled { opacity:.4; }
+  label { display:flex; align-items:center; gap:8px; font-size:14px; margin-bottom:14px; opacity:.85; }
+  a#fallback { display:block; font-size:13px; word-break:break-all; }
+</style>
+</head>
+<body>
+<h1>数据急救包</h1>
+<p class="sub">只读取本机上已经存好的数据，不联网、不上传。读完点「下载备份」，存到「文件」App。</p>
+
+<label><input type="checkbox" id="media" checked> 包含图片 / 音频等媒体数据（体积会很大）</label>
+<button id="run">开始读取</button>
+<button id="dl" disabled>下载备份文件</button>
+<div class="card" id="log">准备就绪。</div>
+<a id="fallback" style="display:none"></a>
+
+<script>
+(function () {
+  var logEl = document.getElementById('log');
+  var lines = [];
+  function log(m) { lines.push(m); logEl.textContent = lines.join('\n'); }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function stamp() { var d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
+  function L(m) { log('[' + stamp() + '] ' + m); }
+  function fmt(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+
+  var CANDIDATES = ['AiPhoneKvDB','ai_phone_memory_db_v1','AiPhoneChatDB','AiPhoneMomentsDB','AiPhoneSettingsDB','AiPhoneStoryDB','AiPhoneVnDB','AiPhoneMapDB','AiPhoneQaDB','AiPhoneDwellingDB','AiPhoneMediaCacheDB','AiPhoneMascotDB','AiPhoneCheckPhoneDB','ai_phone_music_db_v1','ai_phone_theme_db_v1','ai_phone_qa_feedback_v1','reading-db','keyval-store'];
+
+  function openDb(name) {
+    return new Promise(function (res, rej) {
+      var req;
+      try { req = indexedDB.open(name); } catch (e) { return rej(e); }
+      req.onsuccess = function () { res(req.result); };
+      req.onerror = function () { rej(req.error || new Error('open failed')); };
+      req.onblocked = function () { setTimeout(function () { rej(new Error('blocked')); }, 2500); };
+    });
+  }
+  function readStore(db, store) {
+    return new Promise(function (res, rej) {
+      var tx;
+      try { tx = db.transaction(store, 'readonly'); } catch (e) { return rej(e); }
+      var req = tx.objectStore(store).getAll();
+      req.onsuccess = function () { res(req.result || []); };
+      req.onerror = function () { rej(req.error || new Error('read failed')); };
+    });
+  }
+  async function listDbNames() {
+    try {
+      if (indexedDB.databases) {
+        var rows = await indexedDB.databases();
+        var names = rows.map(function (r) { return r && r.name; }).filter(Boolean);
+        if (names.length) return names;
+      }
+    } catch (e) {}
+    return CANDIDATES.slice();
+  }
+  function stripMedia(value, keep) {
+    if (keep) return { v: value, dropped: 0 };
+    var dropped = 0;
+    var walk = function (x) {
+      if (typeof x === 'string') {
+        if (x.length > 4000 && /^data:|base64,/.test(x.slice(0, 40))) { dropped++; return '[媒体已省略 ' + Math.round(x.length / 1024) + 'KB]'; }
+        return x;
+      }
+      if (Array.isArray(x)) return x.map(walk);
+      if (x && typeof x === 'object') { var o = {}; for (var k in x) { if (Object.prototype.hasOwnProperty.call(x, k)) o[k] = walk(x[k]); } return o; }
+      return x;
+    };
+    var outV = walk(value);
+    return { v: outV, dropped: dropped };
+  }
+
+  var backup = null;
+
+  document.getElementById('run').addEventListener('click', async function () {
+    var btn = this;
+    btn.disabled = true;
+    btn.textContent = '正在读取…';
+    lines = [];
+    var keepMedia = document.getElementById('media').checked;
+    backup = { exportedAt: new Date().toISOString(), origin: location.origin, agent: navigator.userAgent, localStorage: {}, sessionStorage: {}, indexedDB: {} };
+
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        backup.localStorage[k] = localStorage.getItem(k);
+      }
+      L('本地键值: ' + Object.keys(backup.localStorage).length + ' 条');
+    } catch (e) { L('localStorage 读取跳过: ' + e.message); }
+
+    try {
+      for (var j = 0; j < sessionStorage.length; j++) {
+        var sk = sessionStorage.key(j);
+        backup.sessionStorage[sk] = sessionStorage.getItem(sk);
+      }
+    } catch (e) {}
+
+    var names = await listDbNames();
+    L('发现数据库 ' + names.length + ' 个');
+    var totalRecords = 0, droppedTotal = 0, found = 0;
+
+    for (var n = 0; n < names.length; n++) {
+      var name = names[n];
+      var db = null;
+      try {
+        db = await openDb(name);
+      } catch (e) {
+        continue;
+      }
+      var stores = Array.prototype.slice.call(db.objectStoreNames);
+      if (!stores.length) { db.close(); continue; }
+      var bucket = {};
+      var recCount = 0;
+      for (var s = 0; s < stores.length; s++) {
+        try {
+          var recs = await readStore(db, stores[s]);
+          var cleaned = stripMedia(recs, keepMedia);
+          droppedTotal += cleaned.dropped;
+          bucket[stores[s]] = cleaned.v;
+          recCount += recs.length;
+        } catch (e) {
+          bucket[stores[s]] = 'READ_ERROR: ' + e.message;
+        }
+      }
+      db.close();
+      backup.indexedDB[name] = bucket;
+      totalRecords += recCount;
+      found++;
+      L('✔ ' + name + ' → ' + stores.length + ' 表 / ' + recCount + ' 条');
+    }
+
+    if (!found) {
+      L('');
+      L('没读到数据。可能这个地址和你当初用的地址不是同一个，或者这台设备上确实没有存。');
+      btn.disabled = false; btn.textContent = '重新读取';
+      return;
+    }
+
+    var json = JSON.stringify(backup);
+    var bytes = new Blob([json]).size;
+    L('');
+    L('合计: ' + totalRecords + ' 条记录，' + fmt(bytes));
+    if (droppedTotal) L('已省略媒体 ' + droppedTotal + ' 处（可以勾上「包含媒体」重读一次）');
+
+    var blob = new Blob([json], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var dl = document.getElementById('dl');
+    dl.disabled = false;
+    dl.onclick = function () {
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'float-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { document.body.removeChild(a); }, 1500);
+    };
+    var fb = document.getElementById('fallback');
+    fb.style.display = 'block';
+    fb.href = url;
+    fb.textContent = '若「下载」没反应，点这里直接打开备份文件';
+    fb.target = '_blank';
+
+    btn.disabled = false;
+    btn.textContent = '重新读取';
+    L('');
+    L('读取完成。点上面的「下载备份文件」，存进「文件」App，再把文件发给我就行。');
+  });
+})();
+</script>
+</body>
+</html>
